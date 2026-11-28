@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import time
 
 import requests
 import streamlit as st
@@ -128,6 +129,8 @@ if recording is not None:
             audio_parts: list[bytes] = []
             text_parts: list[str] = []
             transcript_text = ""
+            start_time = time.perf_counter()
+            timings = {}
 
             try:
                 with st.spinner("بسمع التسجيل وبجهز الرد..."):
@@ -152,6 +155,8 @@ if recording is not None:
                             continue
 
                         event_type = event.get("type")
+                        if event_type in {"transcript", "text_chunk", "audio_chunk"} and event_type not in timings:
+                            timings[event_type] = time.perf_counter() - start_time
                         if event_type == "transcript":
                             transcript_text = event.get("text", "")
                             transcript_placeholder.markdown(
@@ -172,6 +177,12 @@ if recording is not None:
                         elif event_type in {"error", "tts_error"}:
                             status_placeholder.warning(event.get("message", "حصل خطأ أثناء معالجة الصوت."))
 
+                if timings:
+                    st.caption(
+                        f"⏱️ التعرف على الكلام: {timings.get('transcript', 0):.2f} ث | "
+                        f"أول نص: {timings.get('text_chunk', 0):.2f} ث | "
+                        f"أول صوت: {timings.get('audio_chunk', 0):.2f} ث"
+                    )
                 final_answer = "".join(text_parts).strip() or "تم استلام التسجيل."
                 st.session_state.messages.append({"role": "assistant", "content": final_answer})
                 if audio_parts:
