@@ -4,16 +4,17 @@ import sys
 import time
 import uuid
 
-import config  # loads .env first
+import config  
 import prompts
 from agent import VoiceAgent, pop_chunks
 from alaa_voice.tts import stream_mp3
 from knowledge import FAQ_ENTRIES
 from mic import record
 from stt import transcribe
+from messaging_bridge import build_tool_functions
 
 SILENCE_MS = 300
-VOICE = "female"  # "female" = Salma, "male" = Shakir
+VOICE = "female"  
 
 
 def fixed_sentences():
@@ -58,7 +59,7 @@ async def prepare_cache():
 
 async def main():
     sys.stdout.reconfigure(encoding="utf-8")
-    agent = VoiceAgent()
+    agent = VoiceAgent(tool_functions=build_tool_functions())
     session = f"full-{uuid.uuid4().hex[:6]}"
     print("Model:", config.LLM_MODEL, "| voice:", VOICE)
 

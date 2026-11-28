@@ -1,51 +1,57 @@
 import io
 import os
+import re
+import sys
 import time
-import groq
+
 import soundfile as sf
 from dotenv import load_dotenv
 from groq import Groq
 
 load_dotenv("app.env")
-_client = Groq(api_key=os.environ["GROQ_API_KEY"])
-
+client = Groq(api_key=os.environ["GROQ_API_KEY"])
 MODEL = "whisper-large-v3"
 
 
-def _to_ogg(path):
-    """Compress a wav file to OGG/Vorbis in memory (about 6x smaller upload, much faster STT)."""
+def join_digit_groups(text):
+    def join(match):
+        digits = match.group().replace("-", "")
+        return digits if len(digits) >= 7 else match.group()
+
+    return re.sub(r"\d+(?:-\d+)+", join, text)
+
+
+def fix_email(text):
+    text = re.sub(r"(?i)(\w)\s*(?:at|@)\s*(gmail|outlook|hotmail|yahoo|icloud)\b", r"\1@\2", text)
+    return re.sub(r"(?i)\s*dot\s*com", ".com", text)
+
+
+def to_ogg(path):
     data, rate = sf.read(path, dtype="int16")
-    buf = io.BytesIO()
-    sf.write(buf, data, rate, format="OGG", subtype="VORBIS")
-    return buf.getvalue()
+    buffer = io.BytesIO()
+    sf.write(buffer, data, rate, format="OGG", subtype="VORBIS")
+    return buffer.getvalue()
 
 
 def transcribe(path):
-    """Take an audio file path, return (text, seconds). Seconds include compression + API call."""
-    prep_start = time.time()
+    start = time.time()
     if path.lower().endswith(".wav"):
-        audio, name = _to_ogg(path), "audio.ogg"
+        audio, name = to_ogg(path), "audio.ogg"
     else:
-        with open(path, "rb") as f:
-            audio = f.read()
+        with open(path, "rb") as file:
+            audio = file.read()
         name = os.path.basename(path)
-    prep = time.time() - prep_start
-    for _ in range(5):
-        try:
-            start = time.time()
-            r = _client.audio.transcriptions.create(
-                file=(name, audio),
-                model=MODEL,
-                language="ar",
-            )
-            return r.text.strip(), prep + (time.time() - start)
-        except groq.RateLimitError:
-            time.sleep(20)
-    raise RuntimeError("Groq rate limit: try again later")
+    result = client.audio.transcriptions.create(
+        file=(name, audio),
+        model=MODEL,
+        language="ar",
+        prompt="example123@gmail.com",
+    )
+    text = fix_email(join_digit_groups(result.text.strip()))
+    return text, time.time() - start
 
 
 if __name__ == "__main__":
-    import sys
     text, seconds = transcribe(sys.argv[1])
     print(text)
     print("time:", round(seconds, 2), "s")
