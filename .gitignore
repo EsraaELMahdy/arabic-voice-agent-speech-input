@@ -1,0 +1,12 @@
+.env
+app.env
+.venv/
+__pycache__/
+.pytest_cache/
+tts_cache/
+*.wav
+*.zip
+reply.mp3
+mic.wav
+.vscode/
+*.ogg

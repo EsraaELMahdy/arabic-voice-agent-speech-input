@@ -1,0 +1,99 @@
+\section{Speech Input}
+
+The speech input module records the user's voice, detects the end of the utterance, and converts it to Arabic text. It is implemented in two components: voice activity detection (VAD) for recording, and speech-to-text (STT) for transcription.
+
+\subsection{Method}
+
+\textbf{Recording and end-of-speech detection.} Audio is captured from the microphone at 16~kHz (mono, 16-bit) in 30~ms frames. Each frame is classified as speech or non-speech by WebRTC VAD (aggressiveness level~2). Recording starts at the first speech frame, with a 300~ms pre-roll buffer so that the beginning of the first word is not clipped, and stops after 300~ms of continuous silence. If no speech is detected within 8 seconds, the recording is cancelled.
+
+\textbf{Transcription.} The recorded audio is compressed in memory to OGG/Vorbis and transcribed with Whisper through the Groq API, with the language fixed to Arabic. Four configurations were compared: \texttt{whisper-large-v3-turbo} and \texttt{whisper-large-v3}, each with and without a context prompt describing a customer-service call in Egyptian Arabic.
+
+\subsection{Evaluation}
+
+\textbf{Test set.} Ten short Egyptian-Arabic sentences (3--8 words each) about training programs, applications, certificates and complaints were recorded by one speaker as voice notes. Each was manually transcribed to form the reference text.
+
+\textbf{Metric.} Word Error Rate (WER) was computed with the \texttt{jiwer} library. Before scoring, both reference and output were normalized: diacritics and tatweel were removed, alef variants were unified, final \textit{ya} and \textit{ta marbuta} were unified, and punctuation was removed. Latency was measured as the wall-clock time of the API call.
+
+\begin{table}[h]
+\centering
+\caption{STT configurations compared on the 10-sentence test set.}
+\begin{tabular}{lcc}
+\toprule
+Configuration & WER (\%) & Mean latency (s) \\
+\midrule
+whisper-large-v3-turbo & 43.6 & 0.27 \\
+whisper-large-v3 & \textbf{32.7} & 0.27 \\
+whisper-large-v3-turbo + prompt & 41.8 & 0.30 \\
+whisper-large-v3 + prompt & 32.7 & 0.32 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Model choice.} \texttt{whisper-large-v3} reduced WER by about 11 percentage points compared with the turbo model at the same latency. The context prompt did not improve accuracy for \texttt{large-v3} and was therefore not used. The final configuration is \texttt{whisper-large-v3} without a prompt.
+
+\textbf{Effect of speech rate.} Most errors came from a few sentences spoken quickly. Four of the ten sentences were transcribed with no errors. Two of the worst sentences were re-recorded slowly and clearly, which reduced their WER substantially (Table~\ref{tab:speed}). Some remaining differences are due to spelling rather than mishearing, for example English words such as ``internship'' written in Arabic script.
+
+\begin{table}[h]
+\centering
+\caption{Effect of speech rate on two sentences (\texttt{whisper-large-v3}).}
+\label{tab:speed}
+\begin{tabular}{lcc}
+\toprule
+Sentence & Fast speech (WER) & Slow speech (WER) \\
+\midrule
+Sentence 5 & 1.000 & 0.250 \\
+Sentence 7 & 0.875 & 0.125 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Latency}
+
+For the voice agent, the delay perceived by the user starts when the user stops speaking. The silence threshold used to detect the end of speech was tested at three values (Table~\ref{tab:latency}). All three produced complete transcripts on a continuous sentence; a threshold of 300~ms was selected. A sentence containing a short pause was also transcribed completely at 300~ms.
+
+\begin{table}[h]
+\centering
+\caption{Delay between the end of speech and the transcript, uncompressed WAV upload (single runs).}
+\label{tab:latency}
+\begin{tabular}{cccc}
+\toprule
+Silence threshold (ms) & Wait (s) & STT (s) & Total (s) \\
+\midrule
+800 & 0.8 & 0.90 & 1.70 \\
+500 & 0.5 & 1.02 & 1.52 \\
+300 & 0.3 & 1.16 & 1.46 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Audio compression.} With uncompressed WAV upload the STT call took 0.5--1.3~s for a 4.4~s recording (135~KB) and varied strongly between runs. Compressing the same recording to OGG/Vorbis reduced it to 22~KB and the STT time to 0.27--0.28~s in three consecutive runs (WAV: 1.30, 0.54 and 1.17~s). The compression was therefore added to the \texttt{transcribe} function; including the compression time, repeated calls then took about 0.4~s, while the first call of a process took 1.14~s because the connection had to be opened. A short warm-up request at server start-up avoids this cost for the first user. These measurements were made on a home network; a server connected directly to the internet is expected to be faster.
+
+\subsection{Integration with the AI agent and speech output}
+
+The speech input was connected to the AI agent and to the speech-synthesis module in a test loop: microphone recording, STT, the agent (Groq, \texttt{openai/gpt-oss-20b}, with the demo FAQ) and Egyptian Arabic synthesis (Edge TTS, voice Salma). The time reported is measured from the end of the user's speech until the first audio fragment of the answer is available; buffering in the audio player is not included.
+
+Questions are answered by one of two paths. A keyword match against the FAQ returns a stored answer immediately, and such fixed sentences are synthesized once at start-up and served from an in-memory cache. Any other question is sent to the language model and its answer is synthesized live.
+
+\begin{table}[h]
+\centering
+\caption{End-to-end time to the first audio fragment (single runs, compressed upload, speech module with warm-up). The total includes the 0.30~s end-of-speech wait.}
+\label{tab:integration}
+\begin{tabular}{llcccc}
+\toprule
+Question & Path & STT (s) & Agent (s) & TTS (s) & Total (s) \\
+\midrule
+Customer-service hours & FAQ, cached audio & 0.83 & 0.01 & 0.00 & 1.14 \\
+How to pay the bill & FAQ, cached audio & 0.43 & 0.00 & 0.00 & 0.73 \\
+Cancel the subscription & LLM, live TTS & 0.44 & 0.58 & 1.28 & 2.60 \\
+Price of the medium plan & LLM, live TTS & 0.48 & 0.69 & 1.67 & 3.13 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Questions answered from the FAQ with cached audio were ready in 0.7--1.1~s, and questions answered by the language model in 2.4--3.1~s. For the latter, live speech synthesis (about 0.9--1.7~s per sentence with Edge TTS) is the largest part. Before the synthesis module was upgraded with connection warm-up and connection reuse, and before the cache was used, the same three test questions took 3.31, 2.89 and 3.02~s, with about 1.5~s spent on the first audio; after the upgrade, without the cache, they took 1.98, 2.42 and 2.14~s. Sending a duplicate synthesis request when the first fragment was slow (hedging) did not help (median 1.56~s versus 1.17~s in 15 runs each) and was not adopted. An official Azure Speech endpoint with the same voices is supported by the module as an optional provider; it is disabled in the reported runs, and its latency will be measured when an API key becomes available to the team.
+
+Two integration findings are noted. First, calling the blocking recording and transcription functions directly inside the asynchronous event loop made the STT time grow to 2.0, 3.8 and 6.6~s in three consecutive turns; running them in a separate thread (\texttt{asyncio.to\_thread}) brought it back to about 1~s (before compression), so the backend should call them this way. This conclusion rests on a small number of runs. Second, short phrases were sometimes transcribed with errors (for example, the word for ``plan'' was recognized wrongly in several attempts). Such errors prevent the FAQ keyword match and send the question to the slower language-model path, which nevertheless produced a correct answer in all tested cases.
+
+\subsection{Limitations}
+
+The recognition evaluation uses only ten sentences from one speaker in a quiet environment, so the reported WER is an indication rather than a general estimate. The latency and integration measurements are single runs of a few utterances by one speaker on one home network, so they show the order of magnitude rather than a stable average, and the optional Azure Speech provider was not tested. Spelling variants of English words are counted as errors by WER although they do not change the meaning for the downstream language model. Results with other speakers, accents, microphones or background noise were not measured. The 300~ms silence threshold may cut off speakers who pause longer inside a sentence; a threshold of 500~ms is a safer alternative at a cost of 0.2~s.
