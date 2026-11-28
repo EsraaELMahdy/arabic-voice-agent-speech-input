@@ -1,0 +1,45 @@
+\documentclass[11pt]{article}
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{hyperref}
+\title{Arabic AI Voice Agent: Technical Report}
+\author{Cellula Technologies NLP \& AI Internship Team}
+\date{}
+\begin{document}
+\maketitle
+
+\section{System Overview}
+The system is a voice agent for Arabic customer service. The customer speaks, the system converts the speech to text, an AI agent decides on the answer or on an action, and the answer is returned as Egyptian Arabic speech. The target is a delay of 2--3 seconds from the end of the customer's speech to the first audible fragment of the answer.
+
+\begin{table}[h]
+\centering
+\caption{Team parts and their main technology.}
+\begin{tabular}{lll}
+\toprule
+Part & Responsibility & Main technology \\
+\midrule
+Speech input & Recording, end-of-speech detection, STT & WebRTC VAD, Whisper (Groq) \\
+AI agent & Dialogue, FAQ, tools, escalation & LangGraph, Groq LLM \\
+Voice output and messaging & TTS, email and Telegram drafts & Edge TTS (optional Azure Speech) \\
+Backend and UI & Server, session handling, interface & FastAPI \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Speech Input}
+\input{stt_section}
+\section{AI Agent}
+\input{agent_section}
+
+\input{tts_section}
+
+\section{Backend and User Interface}
+% To be completed by the backend and UI owner.
+\textit{This section is to be written by the backend and UI owner: server structure, session handling, the way the speech and TTS modules are called (the recording and transcription functions are blocking and should be run in a worker thread), the interface, and end-to-end tests.}
+
+\section{Conclusions}
+% To be completed after the full system is measured.
+\textit{To be completed after the complete system has been measured over repeated runs.}
+
+\end{document}

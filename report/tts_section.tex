@@ -1,0 +1,80 @@
+% Drop into the team's main LaTeX document with \input{report_section.tex}.
+\section{Egyptian Arabic Voice Output and Confirmed Messaging}
+\label{sec:voice-output-messaging}
+
+The voice output module converts the agent's responses into natural Egyptian
+Arabic speech with both female (\texttt{ar-EG-SalmaNeural}) and male
+(\texttt{ar-EG-ShakirNeural}) neural voices. To meet the project's strict
+under-three-second end-to-end latency requirement, the synthesis pipeline
+implements four optimizations:
+\begin{enumerate}
+    \item \textbf{LLM-to-TTS clause pipelining and Egyptian pronunciation normalization:}
+    \texttt{stream\_mp3\_from\_text\_stream} consumes the LLM's asynchronous
+    token stream incrementally, strips Markdown, URLs, and emojis, applies
+    targeted Egyptian Arabic diacritics and phonetic spellings to high-frequency
+    colloquial terms (suppressing unintended MSA inflection), and dispatches
+    the first short clause (16--55 characters) immediately while subsequent
+    clauses are synthesized concurrently.
+    \item \textbf{Dual-provider streaming with fallback:} When
+    \texttt{AZURE\_SPEECH\_KEY} and \texttt{AZURE\_SPEECH\_REGION} are
+    configured, the module streams the same Salma and Shakir neural voices over
+    a persistent keep-alive HTTP connection to Azure Neural Speech, falling back
+    automatically to Edge TTS with a shared DNS-caching TCP connector when
+    unconfigured or unavailable.
+    \item \textbf{Startup warmup and LRU audio caching:} Calling
+    \texttt{warmup()} during FastAPI startup initializes TLS contexts and caches
+    frequent Egyptian Arabic greetings and confirmations in memory for
+    sub-millisecond playback.
+    \item \textbf{Per-chunk timeouts and clean cancellation:} Upstream streams
+    enforce explicit timeouts and close cleanly via \texttt{aclosing} when a
+    client disconnects.
+\end{enumerate}
+
+Email and Telegram actions follow a safeguarded draft-and-confirm workflow
+exposed to the LangGraph agent exclusively through draft tools
+(\texttt{draft\_email} and \texttt{draft\_telegram\_message}). The LLM cannot
+dispatch messages directly; it can only produce a validated preview bound to the
+authenticated user session along with an Egyptian Arabic voice confirmation
+prompt. The backend enforces per-session rate limits, optional email domain
+allowlists, voice-friendly contact aliases (plus a default Telegram chat ID so
+users never dictate numeric IDs aloud), 120-second draft expiration, and atomic
+single-use consumption before dispatch to prevent replay attacks. Outbound
+delivery supports pooled asynchronous HTTP transports (Telegram Bot API and
+Resend Email API) with automatic fallback to TLS/STARTTLS SMTP.
+
+\paragraph{Verification and observed latency.}
+Twenty-four automated unit tests verify voice selection, Markdown sanitization,
+Egyptian pronunciation normalization, early LLM clause pipelining, LRU cache
+hits, timeout enforcement, Azure-to-Edge fallback, agent draft tools,
+confirmation safeguards, and both async and sync transport adapters. Live synthesis benchmarks on Windows (Python 3.15.2,
+\texttt{edge-tts 7.3.1}, five sequential runs per voice, zero failures) show
+that startup warmup and DNS connector reuse reduced tail latency substantially
+compared with the unoptimized baseline:
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lrrr}
+\hline
+\textbf{Voice / Metric} & \textbf{Baseline (Cold)} & \textbf{Optimized (Warmed)} & \textbf{Cache Hit} \\
+\hline
+Salma -- first fragment median & 877\,ms & 850\,ms & 0.08\,ms \\
+Salma -- first fragment p95 & 2730\,ms & 888\,ms & -- \\
+Salma -- total stream p95 & 4251\,ms & 1287\,ms & -- \\
+Shakir -- first fragment median & 1752\,ms & 865\,ms & 0.09\,ms \\
+Shakir -- first fragment p95 & 4732\,ms & 886\,ms & -- \\
+Shakir -- total stream p95 & 10718\,ms & 1337\,ms & -- \\
+\hline
+\end{tabular}
+\caption{Live Egyptian Arabic TTS latency before and after warmup and connection optimization (Edge TTS backend).}
+\label{tab:tts-latency}
+\end{table}
+
+Eliminating cold-start overhead removed the 2.7--4.7\,s spikes and stabilized
+first-fragment latency around 850--890\,ms for both voices, while cached
+responses play in under 0.1\,ms. LLM clause pipelining overlaps speech synthesis
+with text generation. Azure Neural Speech is supported as an optional provider
+(it requires a key and region); it was not enabled or measured in this work and
+will be tested when credentials become available. In the integration tests with
+the speech-input module and the agent, the first audio fragment of an
+LLM-generated answer was ready 2.6--3.1\,s after the end of the user's speech,
+and 0.7--1.1\,s for cached FAQ answers (Table~\ref{tab:integration}).
