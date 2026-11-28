@@ -12,3 +12,9 @@ jiwer
 soundfile
 edge-tts==7.3.1
 httpx
+
+fastapi
+uvicorn[standard]
+python-multipart
+streamlit
+requests
